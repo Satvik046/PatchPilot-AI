@@ -3,14 +3,19 @@ import { useLocation, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import Sidebar from "../components/Sidebar";
-import { getRepositoryTree } from "../services/github";
-
+import {
+  getRepositoryTree,
+  rankRelevantFiles,
+  getFileContent
+} from "../services/github";
 function IssueDetails() {
   const { state } = useLocation();
   const navigate = useNavigate();
   const [files, setFiles] = useState([]);
 const [filesLoading, setFilesLoading] = useState(false);
 const [fileError, setFileError] = useState("");
+const [sourceFiles, setSourceFiles] = useState([]);
+const [sourceLoading, setSourceLoading] = useState(false);
   const issue = state?.issue;
   const repo = state?.repo;
   useEffect(() => {
@@ -19,6 +24,9 @@ const [fileError, setFileError] = useState("");
   const fetchFiles = async () => {
     setFilesLoading(true);
     setFileError("");
+    setFiles([]);
+setSourceFiles([]);
+setSourceLoading(false);
 
     try {
       const tree = await getRepositoryTree(
@@ -26,19 +34,45 @@ const [fileError, setFileError] = useState("");
         repo.name,
         repo.default_branch
       );
+      const rankedFiles = rankRelevantFiles(tree, issue);
 
-      setFiles(tree);
+setFiles(rankedFiles);
+
+setSourceLoading(true);
+
+const topFiles = rankedFiles.slice(0, 5);
+
+const results = await Promise.allSettled(
+  topFiles.map(async (file) => ({
+    path: file.path,
+    content: await getFileContent(
+      repo.owner.login,
+      repo.name,
+      file.path,
+      repo.default_branch
+    )
+  }))
+);
+
+setSourceFiles(
+  results
+    .filter((result) => result.status === "fulfilled")
+    .map((result) => result.value)
+);
+
+setSourceLoading(false);
     } catch (err) {
       setFileError(
         err.response?.data?.message || "Unable to fetch repository files."
       );
     } finally {
       setFilesLoading(false);
+      setSourceLoading(false);
     }
   };
 
   fetchFiles();
-}, [repo]);
+}, [repo,issue]);
   if (!issue || !repo) {
     return (
       <div className="flex min-h-screen bg-[#080d1a] text-white">
@@ -147,14 +181,20 @@ const [fileError, setFileError] = useState("");
     <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
       {files.slice(0, 50).map((file) => (
         <div
-          key={file.path}
-          className="flex items-center gap-3 rounded-lg bg-[#080d1a] p-3 text-sm"
-        >
-          <span className="text-blue-400">📄</span>
-          <span className="break-all text-slate-300">
-            {file.path}
-          </span>
-        </div>
+  key={file.path}
+  className="flex items-center justify-between gap-4 rounded-lg bg-[#080d1a] p-3 text-sm"
+>
+  <div className="flex min-w-0 items-center gap-3">
+    <span className="text-blue-400">📄</span>
+    <span className="break-all text-slate-300">
+      {file.path}
+    </span>
+  </div>
+
+  <span className="shrink-0 rounded-full bg-blue-500/10 px-3 py-1 text-xs text-blue-400">
+    Score: {file.relevanceScore}
+  </span>
+</div>
       ))}
 
       {files.length > 50 && (
@@ -164,6 +204,46 @@ const [fileError, setFileError] = useState("");
       )}
     </div>
   )}
+</section>
+
+<section className="mt-6 rounded-2xl border border-slate-800 bg-[#111a2c] p-6">
+  <div className="flex items-center justify-between">
+    <h2 className="text-lg font-semibold">Source Code Preview</h2>
+    <span className="text-sm text-blue-400">
+      Top 5 relevant files
+    </span>
+  </div>
+
+  {sourceLoading && (
+    <p className="mt-4 text-slate-400">
+      Fetching source code...
+    </p>
+  )}
+
+  {!sourceLoading && sourceFiles.length === 0 && (
+    <p className="mt-4 text-slate-400">
+      No source files available to preview.
+    </p>
+  )}
+
+  <div className="mt-5 space-y-6">
+    {sourceFiles.map((file) => (
+      <div
+        key={file.path}
+        className="overflow-hidden rounded-xl border border-slate-800"
+      >
+        <div className="border-b border-slate-800 bg-[#080d1a] px-4 py-3">
+          <p className="break-all text-sm font-medium text-blue-400">
+            {file.path}
+          </p>
+        </div>
+
+        <pre className="max-h-[500px] overflow-auto bg-[#080d1a] p-4 text-sm leading-6 text-slate-300">
+          <code>{file.content}</code>
+        </pre>
+      </div>
+    ))}
+  </div>
 </section>
 
           <a
