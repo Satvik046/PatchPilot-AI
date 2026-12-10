@@ -36,13 +36,25 @@ router.post("/generate", async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Patch Generation Error:", error.message);
+    console.error("Patch Generation Error:", error);
 
-        res.status(500).json({
-            success: false,
-            message: error.message || "Patch generation failed."
-        });
-    }
+    const status =
+        error.status ||
+        error.statusCode ||
+        error.httpStatus;
+
+    const isTemporary = [
+        429, 500, 502, 503, 504
+    ].includes(status);
+
+    return res.status(isTemporary ? 503 : 500).json({
+        success: false,
+        retryable: isTemporary,
+        message: isTemporary
+            ? "The AI service is temporarily unavailable. Please try again shortly."
+            : error.message || "Patch generation failed."
+    });
+}
 });
 
 export default router;

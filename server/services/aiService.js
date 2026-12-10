@@ -1,6 +1,5 @@
 
-import genAI from "../config/openai.js";
-
+import generateGeminiContent from "./geminiService.js";
 const investigateIssue = async (issue, sourceFiles) => {
     const files = sourceFiles.map((file) => ({
         path: file.path,
@@ -16,8 +15,7 @@ const investigateIssue = async (issue, sourceFiles) => {
         sourceFiles: files
     };
 
-    const response = await genAI.models.generateContent({
-        model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    const response = await generateGeminiContent({
         contents: `
 You are PatchPilot AI, an expert software debugging assistant.
 

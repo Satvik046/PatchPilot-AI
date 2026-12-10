@@ -13,7 +13,7 @@ import {
   parseRepoUrl,
   getRepoDetails,
   getRepoIssues
-} from "../services/github";
+} from "../services/github.js";
 
 function Repositories() {
   const [url, setUrl] = useState("");

@@ -108,6 +108,7 @@ setSourceLoading(false);
   fetchFiles();
 }, [repo,issue]);
 
+
 const handleAnalyze = async () => {
     if (!sourceFiles.length) {
         setAiError("No source files available for analysis.");
@@ -120,6 +121,7 @@ const handleAnalyze = async () => {
     setPatchData(null);
 
     try {
+        // Step 1: Investigate the GitHub issue
         const investigationResponse = await api.post(
             "/ai/investigate",
             {
@@ -129,12 +131,16 @@ const handleAnalyze = async () => {
         );
 
         if (!investigationResponse.data.success) {
-            throw new Error("AI investigation failed.");
+            throw new Error(
+                investigationResponse.data.message ||
+                "AI investigation failed."
+            );
         }
 
         const result = investigationResponse.data.diagnosis;
         setDiagnosis(result);
 
+        // Step 2: Generate a patch using the diagnosis
         const patchResponse = await generatePatch(
             issue,
             result,
@@ -142,11 +148,14 @@ const handleAnalyze = async () => {
         );
 
         if (!patchResponse.success) {
-            throw new Error("Patch generation failed.");
+            throw new Error(
+                patchResponse.message || "Patch generation failed."
+            );
         }
 
         setPatchData(patchResponse);
 
+        // Step 3: Save the completed analysis
         await saveAnalysis({
             repository: {
                 owner: repo.owner.login,
@@ -166,15 +175,39 @@ const handleAnalyze = async () => {
         console.log("Analysis saved to MongoDB!");
 
     } catch (error) {
-        setAiError(
-            error.response?.data?.message ||
-            error.message ||
-            "Something went wrong during AI analysis."
-        );
+        console.error("Analysis Error:", error);
+
+        const status = error.response?.status;
+
+        if (!error.response) {
+            setAiError(
+                "Unable to connect to the backend. Please check your internet connection and server."
+            );
+        } else if (status === 429) {
+            setAiError(
+                "AI request limit reached. Please wait before trying again."
+            );
+        } else if (status === 503) {
+            setAiError(
+                "Gemini AI is temporarily unavailable due to high demand. Your diagnosis, if already generated, has been preserved. Please try again later."
+            );
+        } else if (status >= 500) {
+            setAiError(
+                error.response.data?.message ||
+                "A server error occurred. Please try again."
+            );
+        } else {
+            setAiError(
+                error.response.data?.message ||
+                error.message ||
+                "Something went wrong during AI analysis."
+            );
+        }
     } finally {
         setAiLoading(false);
     }
 };
+
 
   if (!issue || !repo) {
     return (

@@ -1,5 +1,5 @@
 
-import genAI from "../config/openai.js";
+import generateGeminiContent from "./geminiService.js";
 import { createTwoFilesPatch } from "diff";
 
 const generatePatch = async (issue, diagnosis, sourceFiles) => {
@@ -22,9 +22,8 @@ const generatePatch = async (issue, diagnosis, sourceFiles) => {
         sourceFiles: files
     };
 
-    const response = await genAI.models.generateContent({
-        model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-        contents: `
+    const response = await generateGeminiContent({
+    contents: `
 You are PatchPilot AI, an expert software engineer.
 
 Your task is to fix the provided GitHub issue using the supplied source code.

@@ -1,4 +1,6 @@
 
+import { createTwoFilesPatch } from "diff";
+
 const validatePatch = (patch, sourceFiles) => {
     const errors = [];
 
@@ -9,10 +11,18 @@ const validatePatch = (patch, sourceFiles) => {
         };
     }
 
-    if (!Array.isArray(sourceFiles)) {
+    if (
+        !Array.isArray(sourceFiles) ||
+        sourceFiles.some(
+            file =>
+                !file ||
+                typeof file.path !== "string" ||
+                typeof file.content !== "string"
+        )
+    ) {
         return {
             valid: false,
-            errors: ["Source files must be an array."]
+            errors: ["Source files contain invalid data."]
         };
     }
 
@@ -23,28 +33,46 @@ const validatePatch = (patch, sourceFiles) => {
         };
     }
 
+    const processedFiles = new Set();
+
     patch.patches.forEach((item, index) => {
         const label = `Patch ${index + 1}`;
 
-        if (!item.filePath || !item.diff) {
-            errors.push(`${label}: Missing file path or diff.`);
+        if (!item || typeof item !== "object") {
+            errors.push(`${label}: Invalid patch object.`);
+            return;
+        }
+
+        if (
+            typeof item.filePath !== "string" ||
+            !item.filePath.trim()
+        ) {
+            errors.push(`${label}: Missing file path.`);
+            return;
+        }
+
+        if (processedFiles.has(item.filePath)) {
+            errors.push(`${label}: Duplicate patch for ${item.filePath}.`);
+            return;
+        }
+
+        processedFiles.add(item.filePath);
+
+        const originalFile = sourceFiles.find(
+            file => file.path === item.filePath
+        );
+
+        if (!originalFile) {
+            errors.push(`${label}: File not found in supplied source files.`);
             return;
         }
 
         if (
             typeof item.originalContent !== "string" ||
-            typeof item.updatedContent !== "string"
+            typeof item.updatedContent !== "string" ||
+            !item.updatedContent.trim()
         ) {
-            errors.push(`${label}: Original or updated content is missing.`);
-            return;
-        }
-
-        const originalFile = sourceFiles.find(
-            (file) => file.path === item.filePath
-        );
-
-        if (!originalFile) {
-            errors.push(`${label}: File not found in supplied source files.`);
+            errors.push(`${label}: Invalid original or updated content.`);
             return;
         }
 
@@ -54,20 +82,25 @@ const validatePatch = (patch, sourceFiles) => {
 
         if (item.originalContent === item.updatedContent) {
             errors.push(`${label}: No actual code changes detected.`);
+            return;
         }
 
-        const diff = item.diff;
-
-        if (
-            !diff.includes("--- ") ||
-            !diff.includes("+++ ") ||
-            !diff.includes("@@")
-        ) {
-            errors.push(`${label}: Invalid unified diff structure.`);
+        if (typeof item.diff !== "string" || !item.diff.trim()) {
+            errors.push(`${label}: Missing diff.`);
+            return;
         }
 
-        if (!diff.includes(item.filePath)) {
-            errors.push(`${label}: Diff does not reference the expected file.`);
+        const expectedDiff = createTwoFilesPatch(
+            item.filePath,
+            item.filePath,
+            item.originalContent,
+            item.updatedContent,
+            "Original",
+            "Proposed"
+        );
+
+        if (item.diff !== expectedDiff) {
+            errors.push(`${label}: Diff does not match the supplied code changes.`);
         }
     });
 

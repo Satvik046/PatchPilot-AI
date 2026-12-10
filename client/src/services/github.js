@@ -40,10 +40,16 @@ export const getRepositoryTree = async (owner, repo, branch) => {
   return data.data;
 };
 
+
 export const rankRelevantFiles = (files, issue) => {
   const ignoredFolders = [
-    "node_modules", "dist", "build", "coverage",
-    ".git", ".next", "vendor", "public"
+    "node_modules",
+    "dist",
+    "build",
+    "coverage",
+    ".git",
+    ".next",
+    "vendor"
   ];
 
   const ignoredExtensions = [
@@ -61,11 +67,20 @@ export const rankRelevantFiles = (files, issue) => {
     "could", "should", "into", "there", "their"
   ];
 
-  const keywords = `${issue.title} ${issue.body || ""}`
-    .toLowerCase()
+  const text = `${issue.title} ${issue.body || ""}`
+    .toLowerCase();
+
+  const keywords = text
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter(word => word.length > 2 && !stopWords.includes(word));
+
+  const extensions = [
+    ".js", ".jsx", ".ts", ".tsx",
+    ".py", ".java", ".cpp", ".c",
+    ".go", ".rs", ".html", ".css",
+    ".scss", ".json"
+  ];
 
   return files
     .filter(file => {
@@ -76,27 +91,43 @@ export const rankRelevantFiles = (files, issue) => {
       return (
         !ignoredFolders.some(folder => parts.includes(folder)) &&
         !ignoredExtensions.includes(extension) &&
-        file.size <= 500000
+        file.size <= 500000 &&
+        file.type === "blob"
       );
     })
     .map(file => {
       const path = file.path.toLowerCase();
       const filename = path.split("/").pop();
+
       let score = 0;
 
       keywords.forEach(word => {
-        if (path.includes(word)) score += 2;
-        if (filename.includes(word)) score += 3;
+        if (path.includes(word)) score += 3;
+        if (filename.includes(word)) score += 5;
       });
 
-      if (/\.(js|jsx|ts|tsx|py|java|cpp|c|go|rs)$/.test(path)) {
+      if (extensions.some(ext => path.endsWith(ext))) {
+        score += 2;
+      }
+
+      if (
+        /(^|\/)(index|app|server|main|router|routes|controller|service|api)\.(js|jsx|ts|tsx)$/.test(path)
+      ) {
+        score += 3;
+      }
+
+      if (path.includes("test") || path.includes("spec")) {
         score += 1;
       }
 
-      return { ...file, relevanceScore: score };
+      return {
+        ...file,
+        relevanceScore: score
+      };
     })
     .sort((a, b) => b.relevanceScore - a.relevanceScore);
 };
+
 
 export const getFileContent = async (owner, repo, path, branch) => {
   const { data } = await api.get(
