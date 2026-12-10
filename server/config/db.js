@@ -1,12 +1,18 @@
+
 import mongoose from "mongoose";
 
 const connectDB = async () => {
     try {
-        await mongoose.connect(process.env.MONGO_URI, {
-            serverSelectionTimeoutMS: 20000,
-            proxyHost: "127.0.0.1",
-            proxyPort: 1080
-        });
+        const options = {
+            serverSelectionTimeoutMS: 20000
+        };
+
+        if (process.env.NODE_ENV !== "production") {
+            options.proxyHost = "127.0.0.1";
+            options.proxyPort = 1080;
+        }
+
+        await mongoose.connect(process.env.MONGO_URI, options);
 
         console.log("MongoDB connected successfully");
     } catch (error) {
