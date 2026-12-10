@@ -16,28 +16,32 @@ router.post("/", async (req, res) => {
         } = req.body;
 
         if (
-            !repository?.owner ||
-            !repository?.name ||
-            !issue?.number ||
-            !issue?.title ||
+            !repository?.owner?.trim() ||
+            !repository?.name?.trim() ||
+            !Number.isInteger(issue?.number) ||
+            issue.number <= 0 ||
+            !issue?.title?.trim() ||
             !diagnosis
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Required analysis details are missing."
+                message: "Required analysis details are missing or invalid."
             });
         }
 
+        const owner = repository.owner.trim();
+        const name = repository.name.trim();
+
         const analysis = await Analysis.findOneAndUpdate(
             {
-                "repository.fullName": `${repository.owner}/${repository.name}`,
+                "repository.fullName": `${owner}/${name}`,
                 "issue.number": issue.number
             },
             {
                 repository: {
-                    owner: repository.owner,
-                    name: repository.name,
-                    fullName: `${repository.owner}/${repository.name}`
+                    owner,
+                    name,
+                    fullName: `${owner}/${name}`
                 },
                 issue,
                 diagnosis,
@@ -52,15 +56,17 @@ router.post("/", async (req, res) => {
             }
         );
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Analysis saved successfully.",
             data: analysis
         });
     } catch (error) {
-        res.status(500).json({
+        console.error("Save analysis error:", error);
+
+        return res.status(500).json({
             success: false,
-            message: error.message
+            message: "Failed to save analysis."
         });
     }
 });
@@ -72,15 +78,52 @@ router.get("/", async (req, res) => {
             .sort({ updatedAt: -1 })
             .limit(100);
 
-        res.json({
+        return res.status(200).json({
             success: true,
             count: analyses.length,
             data: analyses
         });
     } catch (error) {
-        res.status(500).json({
+        console.error("Get analyses error:", error);
+
+        return res.status(500).json({
             success: false,
-            message: error.message
+            message: "Failed to retrieve analyses."
+        });
+    }
+});
+
+// Get one analysis by ID
+router.get("/:id", async (req, res) => {
+    const { id } = req.params;
+
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid analysis ID."
+        });
+    }
+
+    try {
+        const analysis = await Analysis.findById(id);
+
+        if (!analysis) {
+            return res.status(404).json({
+                success: false,
+                message: "Analysis not found."
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            data: analysis
+        });
+    } catch (error) {
+        console.error("Get analysis by ID error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve analysis."
         });
     }
 });

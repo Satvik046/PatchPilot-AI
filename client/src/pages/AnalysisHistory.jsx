@@ -1,9 +1,10 @@
-
+import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import { getSavedAnalyses } from "../services/analysis";
 
 function AnalysisHistory() {
+    const navigate = useNavigate();
     const [analyses, setAnalyses] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -56,10 +57,11 @@ function AnalysisHistory() {
 
                 <div className="mt-8 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                     {analyses.map((analysis) => (
-                        <div
-                            key={analysis._id}
-                            className="rounded-xl border border-slate-800 bg-[#111a2c] p-5"
-                        >
+                        <button
+    key={analysis._id}
+    onClick={() => navigate(`/history/${analysis._id}`)}
+    className="w-full text-left rounded-xl border border-slate-800 bg-[#111a2c] p-5 transition hover:border-blue-500 hover:bg-[#17243a]"
+>
                             <p className="text-sm text-blue-400">
                                 {analysis.repository.fullName}
                             </p>
@@ -84,7 +86,7 @@ function AnalysisHistory() {
                                     </span>
                                 )}
                             </div>
-                        </div>
+                        </button>
                     ))}
                 </div>
             </main>
