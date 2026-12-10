@@ -1,3 +1,7 @@
+import api from "../services/api";
+import { saveAnalysis } from "../services/analysis";
+import { generatePatch } from "../services/patch";
+import PatchPreview from "../components/PatchPreview";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
@@ -16,6 +20,10 @@ const [filesLoading, setFilesLoading] = useState(false);
 const [fileError, setFileError] = useState("");
 const [sourceFiles, setSourceFiles] = useState([]);
 const [sourceLoading, setSourceLoading] = useState(false);
+const [aiLoading, setAiLoading] = useState(false);
+const [aiError, setAiError] = useState("");
+const [diagnosis, setDiagnosis] = useState(null);
+const [patchData, setPatchData] = useState(null);
   const issue = state?.issue;
   const repo = state?.repo;
   useEffect(() => {
@@ -40,10 +48,26 @@ setFiles(rankedFiles);
 
 setSourceLoading(true);
 
-const topFiles = rankedFiles.slice(0, 5);
+// Prioritize files whose exact paths are mentioned in the issue.
+const issueText = `${issue?.title || ""} ${issue?.body || ""}`.toLowerCase();
+
+const mentionedFiles = rankedFiles.filter((file) =>
+  issueText.includes(file.path.toLowerCase())
+);
+
+// Add the highest-ranked remaining files, up to 20 files total.
+const selectedFiles = [
+  ...mentionedFiles,
+  ...rankedFiles.filter(
+    (file) =>
+      !mentionedFiles.some(
+        (mentioned) => mentioned.path === file.path
+      )
+  )
+].slice(0, 20);
 
 const results = await Promise.allSettled(
-  topFiles.map(async (file) => ({
+  selectedFiles.map(async (file) => ({
     path: file.path,
     content: await getFileContent(
       repo.owner.login,
@@ -54,10 +78,20 @@ const results = await Promise.allSettled(
   }))
 );
 
-setSourceFiles(
-  results
-    .filter((result) => result.status === "fulfilled")
-    .map((result) => result.value)
+const successfulFiles = results
+  .filter((result) => result.status === "fulfilled")
+  .map((result) => result.value);
+
+setSourceFiles(successfulFiles);
+
+console.log(
+  "Selected files:",
+  selectedFiles.map((file) => file.path)
+);
+console.log("Successfully fetched:", successfulFiles.length);
+console.log(
+  "Failed files:",
+  results.filter((result) => result.status === "rejected").length
 );
 
 setSourceLoading(false);
@@ -73,6 +107,75 @@ setSourceLoading(false);
 
   fetchFiles();
 }, [repo,issue]);
+
+const handleAnalyze = async () => {
+    if (!sourceFiles.length) {
+        setAiError("No source files available for analysis.");
+        return;
+    }
+
+    setAiLoading(true);
+    setAiError("");
+    setDiagnosis(null);
+    setPatchData(null);
+
+    try {
+        const investigationResponse = await api.post(
+            "/ai/investigate",
+            {
+                issue,
+                sourceFiles
+            }
+        );
+
+        if (!investigationResponse.data.success) {
+            throw new Error("AI investigation failed.");
+        }
+
+        const result = investigationResponse.data.diagnosis;
+        setDiagnosis(result);
+
+        const patchResponse = await generatePatch(
+            issue,
+            result,
+            sourceFiles
+        );
+
+        if (!patchResponse.success) {
+            throw new Error("Patch generation failed.");
+        }
+
+        setPatchData(patchResponse);
+
+        await saveAnalysis({
+            repository: {
+                owner: repo.owner.login,
+                name: repo.name
+            },
+            issue: {
+                number: issue.number,
+                title: issue.title,
+                body: issue.body || "",
+                url: issue.html_url || ""
+            },
+            diagnosis: result,
+            patch: patchResponse.patch || null,
+            validation: patchResponse.validation || null
+        });
+
+        console.log("Analysis saved to MongoDB!");
+
+    } catch (error) {
+        setAiError(
+            error.response?.data?.message ||
+            error.message ||
+            "Something went wrong during AI analysis."
+        );
+    } finally {
+        setAiLoading(false);
+    }
+};
+
   if (!issue || !repo) {
     return (
       <div className="flex min-h-screen bg-[#080d1a] text-white">
@@ -210,10 +313,20 @@ setSourceLoading(false);
   <div className="flex items-center justify-between">
     <h2 className="text-lg font-semibold">Source Code Preview</h2>
     <span className="text-sm text-blue-400">
-      Top 5 relevant files
+      {sourceFiles.length} files loaded
     </span>
   </div>
+  <div className="mt-6 rounded-xl bg-yellow-500/10 p-4">
+    <h2 className="font-bold text-yellow-400">
+        Debug: Files sent to AI
+    </h2>
 
+    {sourceFiles.map((file) => (
+        <p key={file.path} className="mt-2 break-all text-sm text-slate-300">
+            {file.path}
+        </p>
+    ))}
+</div>
   {sourceLoading && (
     <p className="mt-4 text-slate-400">
       Fetching source code...
@@ -255,13 +368,150 @@ setSourceLoading(false);
             View original issue on GitHub →
           </a>
 
-          <div className="mt-10 rounded-2xl border border-blue-500/30 bg-blue-500/5 p-6">
-            <h2 className="text-xl font-semibold">AI Investigation</h2>
-            <p className="mt-2 text-slate-400">
-              The selected issue is ready for source-code investigation.
-              AI-powered diagnosis will be added in the upcoming phases.
+          
+<section className="mt-10 space-y-6">
+
+    <div className="rounded-2xl border border-blue-500/30 bg-blue-500/5 p-6">
+        <h2 className="text-xl font-semibold">
+            AI Investigation & Patch Generation
+        </h2>
+
+        <p className="mt-2 text-slate-400">
+            Let Gemini investigate this issue, identify its root cause
+            and generate a proposed code fix.
+        </p>
+
+        <button
+            onClick={handleAnalyze}
+            disabled={aiLoading || sourceLoading || sourceFiles.length === 0}
+            className="mt-5 rounded-lg bg-blue-600 px-6 py-3 font-medium transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+            {aiLoading ? "Analyzing Issue..." : "Analyze Issue & Generate Patch"}
+        </button>
+
+        {aiError && (
+            <p className="mt-4 text-red-400">{aiError}</p>
+        )}
+
+        {aiLoading && (
+            <p className="mt-4 text-sm text-blue-400">
+                Gemini is investigating the issue and generating a proposed fix...
             </p>
-          </div>
+        )}
+    </div>
+
+    {diagnosis && (
+        <div className="rounded-2xl border border-slate-800 bg-[#111a2c] p-6">
+            <h2 className="text-xl font-semibold">
+                AI Diagnosis
+            </h2>
+
+            <div className="mt-4 space-y-4">
+                <div>
+                    <h3 className="font-medium text-blue-400">Summary</h3>
+                    <p className="mt-1 text-slate-300">
+                        {diagnosis.summary}
+                    </p>
+                </div>
+
+                <div>
+                    <h3 className="font-medium text-blue-400">Root Cause</h3>
+                    <p className="mt-1 text-slate-300">
+                        {diagnosis.rootCause}
+                    </p>
+                </div>
+
+                <div>
+                    <h3 className="font-medium text-blue-400">Confidence</h3>
+                    <p className="mt-1 text-slate-300">
+                        {diagnosis.confidence}
+                    </p>
+                </div>
+
+                <div>
+                    <h3 className="font-medium text-blue-400">Affected Files</h3>
+                    <ul className="mt-2 list-inside list-disc space-y-2 text-slate-300">
+                        {diagnosis.affectedFiles?.map((file, index) => (
+                            <li key={index}>
+                                <span className="font-medium">{file.path}</span>
+                                {" — "}
+                                {file.reason}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+
+                <div>
+                    <h3 className="font-medium text-blue-400">Next Steps</h3>
+                    <ul className="mt-2 list-inside list-disc space-y-1 text-slate-300">
+                        {diagnosis.nextSteps?.map((step, index) => (
+                            <li key={index}>{step}</li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    )}
+
+    {patchData && (
+        <>
+            <div className="rounded-2xl border border-slate-800 bg-[#111a2c] p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-xl font-semibold">
+                        Generated Patch
+                    </h2>
+
+                    <span className={`rounded-full px-3 py-1 text-sm ${
+                        patchData.validation?.valid
+                            ? "bg-green-500/10 text-green-400"
+                            : "bg-red-500/10 text-red-400"
+                    }`}>
+                        {patchData.validation?.valid
+                            ? "Validation Passed"
+                            : "Validation Failed"}
+                    </span>
+                </div>
+
+                <p className="mt-3 text-slate-300">
+                    {patchData.patch?.summary}
+                </p>
+
+                {patchData.validation?.errors?.length > 0 && (
+                    <ul className="mt-4 list-inside list-disc text-sm text-red-400">
+                        {patchData.validation.errors.map((error, index) => (
+                            <li key={index}>{error}</li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-[#111a2c] p-6">
+                <PatchPreview
+                    patches={patchData.patch?.patches || []}
+                    tests={patchData.patch?.tests || []}
+                />
+            </div>
+
+            {patchData.patch?.prDescription && (
+                <div className="rounded-2xl border border-slate-800 bg-[#111a2c] p-6">
+                    <h2 className="text-xl font-semibold">
+                        Pull Request Description
+                    </h2>
+
+                    <h3 className="mt-4 font-medium text-blue-400">
+                        {patchData.patch.prDescription.title}
+                    </h3>
+
+                    <p className="mt-2 whitespace-pre-wrap text-slate-300">
+                        {patchData.patch.prDescription.body}
+                    </p>
+                </div>
+            )}
+        </>
+    )}
+
+</section>
+
         </div>
       </main>
     </div>

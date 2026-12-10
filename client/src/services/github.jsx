@@ -1,12 +1,5 @@
 
-import axios from "axios";
-
-const github = axios.create({
-  baseURL: "https://api.github.com",
-  headers: {
-    Accept: "application/vnd.github+json"
-  }
-});
+import api from "./api";
 
 export const parseRepoUrl = (url) => {
   const match = url.trim().match(
@@ -24,53 +17,40 @@ export const parseRepoUrl = (url) => {
 };
 
 export const getRepoDetails = async (owner, repo) => {
-  const { data } = await github.get(`/repos/${owner}/${repo}`);
-  return data;
+  const { data } = await api.get(
+    `/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
+  );
+
+  return data.data;
 };
 
 export const getRepoIssues = async (owner, repo) => {
-  const { data } = await github.get(`/repos/${owner}/${repo}/issues`, {
-    params: {
-      state: "open",
-      per_page: 100
-    }
-  });
+  const { data } = await api.get(
+    `/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`
+  );
 
-  return data.filter((issue) => !issue.pull_request);
+  return data.data;
 };
 
 export const getRepositoryTree = async (owner, repo, branch) => {
-  const { data } = await github.get(
-    `/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}`,
-    {
-      params: {
-        recursive: 1
-      }
-    }
+  const { data } = await api.get(
+    `/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tree/${encodeURIComponent(branch)}`
   );
 
-  return data.tree.filter((file) => file.type === "blob");
+  return data.data;
 };
-
 
 export const rankRelevantFiles = (files, issue) => {
   const ignoredFolders = [
-    "node_modules",
-    "dist",
-    "build",
-    "coverage",
-    ".git",
-    ".next",
-    "vendor",
-    "public"
+    "node_modules", "dist", "build", "coverage",
+    ".git", ".next", "vendor", "public"
   ];
 
   const ignoredExtensions = [
     ".png", ".jpg", ".jpeg", ".gif", ".svg",
-    ".ico", ".webp", ".mp4", ".mp3",
-    ".pdf", ".zip", ".exe", ".dll",
-    ".woff", ".woff2", ".ttf", ".eot",
-    ".lock"
+    ".ico", ".webp", ".mp4", ".mp3", ".pdf",
+    ".zip", ".exe", ".dll", ".woff", ".woff2",
+    ".ttf", ".eot", ".lock"
   ];
 
   const stopWords = [
@@ -87,41 +67,26 @@ export const rankRelevantFiles = (files, issue) => {
     .split(/\s+/)
     .filter(word => word.length > 2 && !stopWords.includes(word));
 
-  const filteredFiles = files.filter(file => {
-    const path = file.path.toLowerCase();
-    const parts = path.split("/");
-    const extension = path.substring(path.lastIndexOf("."));
+  return files
+    .filter(file => {
+      const path = file.path.toLowerCase();
+      const parts = path.split("/");
+      const extension = path.substring(path.lastIndexOf("."));
 
-    if (ignoredFolders.some(folder => parts.includes(folder))) {
-      return false;
-    }
-
-    if (ignoredExtensions.includes(extension)) {
-      return false;
-    }
-
-    if (file.size > 500000) {
-      return false;
-    }
-
-    return true;
-  });
-
-  return filteredFiles
+      return (
+        !ignoredFolders.some(folder => parts.includes(folder)) &&
+        !ignoredExtensions.includes(extension) &&
+        file.size <= 500000
+      );
+    })
     .map(file => {
       const path = file.path.toLowerCase();
+      const filename = path.split("/").pop();
       let score = 0;
 
       keywords.forEach(word => {
-        if (path.includes(word)) {
-          score += 2;
-        }
-
-        const filename = path.split("/").pop();
-
-        if (filename.includes(word)) {
-          score += 3;
-        }
+        if (path.includes(word)) score += 2;
+        if (filename.includes(word)) score += 3;
       });
 
       if (/\.(js|jsx|ts|tsx|py|java|cpp|c|go|rs)$/.test(path)) {
@@ -133,26 +98,13 @@ export const rankRelevantFiles = (files, issue) => {
     .sort((a, b) => b.relevanceScore - a.relevanceScore);
 };
 
-
 export const getFileContent = async (owner, repo, path, branch) => {
-  const { data } = await github.get(
-    `/repos/${owner}/${repo}/contents/${path}`,
+  const { data } = await api.get(
+    `/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/file`,
     {
-      params: {
-        ref: branch
-      }
+      params: { path, branch }
     }
   );
 
-  if (data.encoding !== "base64") {
-    throw new Error("Unsupported file encoding.");
-  }
-
-  return decodeURIComponent(
-    Array.from(
-      atob(data.content.replace(/\s/g, ""))
-    )
-      .map(char => "%" + char.charCodeAt(0).toString(16).padStart(2, "0"))
-      .join("")
-  );
+  return data.data;
 };
